@@ -20,7 +20,7 @@ from typing import Any
 
 import websocket
 
-import aniwaves_dl as core
+import video_downloader as core
 
 
 STREAM_EXTS = (".m3u8", ".mpd", ".mp4", ".webm", ".mkv", ".mov")

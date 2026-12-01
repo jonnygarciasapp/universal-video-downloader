@@ -1,3 +1,3 @@
 @echo off
 cd /d "%~dp0"
-start "" pythonw "%~dp0aniwaves_gui.py"
+start "" pythonw "%~dp0video_downloader_gui.py"

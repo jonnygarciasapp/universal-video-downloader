@@ -6,7 +6,7 @@ title Gerando Instalador - Universal Video Downloader
 echo (1/2) Compilando pacote da aplicacao...
 if exist "_stage" rmdir /s /q "_stage"
 if exist "_build" rmdir /s /q "_build"
-python -m PyInstaller --noconfirm --onedir --windowed --name VideoDownloader --icon "%~dp0installer\app.ico" --add-data "%~dp0installer\app.ico;." --distpath "_stage" --workpath "_build" --specpath "_build" --paths "." --hidden-import websocket --hidden-import universal_dl "aniwaves_gui.py"
+python -m PyInstaller --noconfirm --onedir --windowed --name VideoDownloader --icon "%~dp0installer\app.ico" --add-data "%~dp0installer\app.ico;." --distpath "_stage" --workpath "_build" --specpath "_build" --paths "." --hidden-import websocket --hidden-import universal_extractor "video_downloader_gui.py"
 if errorlevel 1 (
     echo [ERRO] Falha ao compilar com PyInstaller.
     pause

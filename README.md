@@ -26,7 +26,7 @@ Downloader universal de vídeos para **Windows**, com interface gráfica simples
 
 ## Principais recursos
 
-- **Interface gráfica intuitiva (`aniwaves_gui.py`):** botão **Colar** (analisa automaticamente ao colar), seleção de qualidade (`best`, `1080`, `720`, `480`, `360`), áudio, legendas, barra de progresso em tempo real e botão **Cancelar**.
+- **Interface gráfica intuitiva (`video_downloader_gui.py`):** botão **Colar** (analisa automaticamente ao colar), seleção de qualidade (`best`, `1080`, `720`, `480`, `360`), áudio, legendas, barra de progresso em tempo real e botão **Cancelar**.
 - **Captura universal para qualquer site:** combina extração nativa, `yt-dlp` (+1.700 sites) e um **sniffer via navegador headless (Edge/Chrome CDP)** capaz de interceptar streams ocultos em JavaScript e iframes.
 - **Compactação inteligente com barra de rolagem (`10%` a `85%`):** escolha o quanto deseja reduzir do arquivo e veja antes de baixar a estimativa de **tamanho final (MB)** e o **nível de qualidade**.
 - **Legendas `.vtt`:** baixa legendas externas (com preferência configurável, ex. `brazil`) ou embute diretamente no `.mp4`.
@@ -97,7 +97,7 @@ winget install yt-dlp.yt-dlp Gyan.FFmpeg
 git clone https://github.com/jonnygarciasapp/universal-video-downloader.git
 cd universal-video-downloader
 pip install -r requirements.txt
-python aniwaves_gui.py
+python video_downloader_gui.py
 ```
 
 Ou clique duas vezes em **`Iniciar-VideoDownloader.bat`** para abrir sem janela de terminal.
@@ -123,19 +123,19 @@ A compactação usa codificação em **2 passos (`libx264 -preset slow -tune ani
 
 ```powershell
 # Baixar de qualquer site (YouTube, animesuge, animesonlinecc, anitube, etc.)
-python aniwaves_dl.py "https://animesonlinecc.to/episodio/tensei-goblin-dakedo-shitsumon-aru-episodio-9/"
+python video_downloader.py "https://animesonlinecc.to/episodio/tensei-goblin-dakedo-shitsumon-aru-episodio-9/"
 
 # Baixar reduzindo 40% do tamanho do arquivo
-python aniwaves_dl.py --compress-pct 40 "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+python video_downloader.py --compress-pct 40 "https://www.youtube.com/watch?v=jNQXAC9IVRw"
 
 # Baixar mantendo abaixo de um teto fixo em MB (ex.: 100 MB)
-python aniwaves_dl.py --max-size-mb 100 "https://www.anitube.biz/797331"
+python video_downloader.py --max-size-mb 100 "https://www.anitube.biz/797331"
 
 # aniwaves.tv: baixar faixa de episódios com áudio e legenda específicos
-python aniwaves_dl.py --ep 1-5 --quality 1080 --audio Japanese --sub brazil "https://aniwaves.tv/watch/steel-ball-run-jojo-no-kimyou-na-bouken-82517"
+python video_downloader.py --ep 1-5 --quality 1080 --audio Japanese --sub brazil "https://aniwaves.tv/watch/steel-ball-run-jojo-no-kimyou-na-bouken-82517"
 
 # Apenas analisar/listar informações sem baixar
-python aniwaves_dl.py --list "https://animesuge.or.at/so-whats-wrong-with-getting-reborn-as-a-goblin-episode-9-english-subbed/"
+python video_downloader.py --list "https://animesuge.or.at/so-whats-wrong-with-getting-reborn-as-a-goblin-episode-9-english-subbed/"
 ```
 
 ---
@@ -144,9 +144,9 @@ python aniwaves_dl.py --list "https://animesuge.or.at/so-whats-wrong-with-gettin
 
 | Arquivo | Função |
 | --- | --- |
-| `aniwaves_gui.py` | Interface gráfica desktop em Tkinter (`Universal Video Downloader`) |
-| `aniwaves_dl.py` | Núcleo de download, motor nativo `aniwaves.tv`, `ffmpeg` muxing, compactação 2-pass e CLI |
-| `universal_dl.py` | Roteador universal (`yt-dlp` + sniffer headless Edge/Chrome via CDP) |
+| `video_downloader_gui.py` | Interface gráfica desktop em Tkinter (`Universal Video Downloader`) |
+| `video_downloader.py` | Núcleo de download, motor nativo `aniwaves.tv`, `ffmpeg` muxing, compactação 2-pass e CLI |
+| `universal_extractor.py` | Roteador universal (`yt-dlp` + sniffer headless Edge/Chrome via CDP) |
 | `requirements.txt` | Dependências Python (`yt-dlp`, `websocket-client`, `pyinstaller`) |
 | `Iniciar-VideoDownloader.bat` | Atalho rápido para abrir a interface pelo Python (`pythonw`) |
 | `Criar-Instalador.bat` | Script automatizado que gera o pacote PyInstaller + instalador Inno Setup 6 |

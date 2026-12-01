@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI downloader for aniwaves.tv anime episodes using yt-dlp and ffmpeg."""
+"""Universal Video Downloader CLI & core media engine (yt-dlp, ffmpeg, 2-pass compression)."""
 
 from __future__ import annotations
 
@@ -1113,7 +1113,7 @@ def main() -> int:
     try:
         if not args.list:
             check_dependencies()
-        import universal_dl
+        import universal_extractor as universal_dl
 
         if not universal_dl.is_aniwaves_url(args.url):
             if args.list:

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Desktop GUI for downloading anime episodes from aniwaves.tv."""
+"""Desktop GUI for Universal Video Downloader."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 
-import aniwaves_dl as dl
-import universal_dl
+import video_downloader as dl
+import universal_extractor as universal_dl
 
 
 BG = "#14161b"
@@ -26,7 +26,7 @@ ACCENT_HOVER = "#6844f5"
 BORDER = "#2e3340"
 
 
-class AniwaveDownloaderApp:
+class VideoDownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("Universal Video Downloader")
@@ -581,7 +581,7 @@ class AniwaveDownloaderApp:
 
 def main() -> int:
     root = tk.Tk()
-    AniwaveDownloaderApp(root)
+    VideoDownloaderApp(root)
     root.mainloop()
     return 0
 
