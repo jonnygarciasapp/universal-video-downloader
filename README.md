@@ -4,6 +4,8 @@ Downloader universal de vídeos para **Windows**, com interface gráfica simples
 
 > **Download pronto para Windows:** Baixe o instalador `Instalador-VideoDownloader.exe` diretamente na aba [**Releases**](https://github.com/jonnygarciasapp/universal-video-downloader/releases).
 
+![Interface do Universal Video Downloader](assets/interface.png)
+
 ---
 
 ## Índice
@@ -150,6 +152,7 @@ python aniwaves_dl.py --list "https://animesuge.or.at/so-whats-wrong-with-gettin
 | `Criar-Instalador.bat` | Script automatizado que gera o pacote PyInstaller + instalador Inno Setup 6 |
 | `installer/Setup.iss` | Configuração do instalador Windows (Inno Setup 6 em Português BR) |
 | `installer/app.ico` | Ícone multi-resolução do aplicativo e do instalador |
+| `assets/interface.png` | Captura de tela da interface gráfica exibida neste README |
 
 ---
 
