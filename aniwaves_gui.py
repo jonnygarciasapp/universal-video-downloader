@@ -49,15 +49,20 @@ class AniwaveDownloaderApp:
         self.audio_var = tk.StringVar(value="Japanese")
         self.sub_var = tk.StringVar(value="brazil")
         self.embed_subs_var = tk.BooleanVar(value=False)
-        self.compact_100mb_var = tk.BooleanVar(value=False)
+        self.compress_enabled_var = tk.BooleanVar(value=False)
+        self.compress_pct_var = tk.IntVar(value=40)
+        self.est_size_mb: float | None = None
+        self.compress_pct_label_var = tk.StringVar(value="40%")
+        self.compress_preview_var = tk.StringVar()
         self.overwrite_var = tk.BooleanVar(value=False)
         default_out = str(Path.home() / "Downloads" / "Videos")
         self.out_var = tk.StringVar(value=default_out)
         self.status_var = tk.StringVar(value="Cole o link de qualquer video ou anime e clique em Baixar.")
-        self.anime_info_var = tk.StringVar(value="Suporta YouTube, aniwaves.tv, animesuge.or.at e centenas de sites.")
+        self.anime_info_var = tk.StringVar(value="Suporta YouTube, aniwaves.tv, animesuge.or.at, animesonlinecc.to, anitube.biz e +1.700 sites.")
 
         self._setup_style()
         self._build_ui()
+        self._update_compress_preview()
         self.root.after(80, self._drain_queue)
 
     def _set_window_icon(self) -> None:
@@ -229,16 +234,45 @@ class AniwaveDownloaderApp:
             style="Card.TCheckbutton",
         ).grid(row=2, column=4, columnspan=2, sticky="w", pady=4)
 
+        comp_row = tk.Frame(opt_card, bg=CARD_BG)
+        comp_row.grid(row=3, column=0, columnspan=6, sticky="ew", pady=(6, 0))
         ttk.Checkbutton(
-            opt_card,
-            text="Compactar para menos de 100 MB (melhor qualidade possivel)",
-            variable=self.compact_100mb_var,
+            comp_row,
+            text="Compactar video:",
+            variable=self.compress_enabled_var,
             style="Card.TCheckbutton",
-        ).grid(row=3, column=0, columnspan=6, sticky="w", pady=(4, 0))
+            command=self._toggle_compress,
+        ).pack(side="left", padx=(0, 8))
+
+        self.compress_scale = tk.Scale(
+            comp_row,
+            from_=10,
+            to=85,
+            resolution=5,
+            orient="horizontal",
+            variable=self.compress_pct_var,
+            showvalue=False,
+            bg=CARD_BG,
+            fg=FG,
+            troughcolor=INPUT_BG,
+            activebackground=ACCENT,
+            highlightthickness=0,
+            bd=0,
+            sliderlength=18,
+            command=lambda _v: self._update_compress_preview(),
+        )
+        self.compress_scale.pack(side="left", fill="x", expand=True, padx=(0, 8))
+        self.compress_scale.configure(state="disabled")
+
+        ttk.Label(comp_row, textvariable=self.compress_pct_label_var, style="Card.TLabel", width=5).pack(side="left")
+
+        ttk.Label(opt_card, textvariable=self.compress_preview_var, style="Muted.TLabel").grid(
+            row=4, column=0, columnspan=6, sticky="w", pady=(2, 0)
+        )
 
         # Output folder row
         out_row = tk.Frame(opt_card, bg=CARD_BG)
-        out_row.grid(row=4, column=0, columnspan=6, sticky="ew", pady=(8, 0))
+        out_row.grid(row=5, column=0, columnspan=6, sticky="ew", pady=(8, 0))
         ttk.Label(out_row, text="Salvar em:", style="Card.TLabel").pack(side="left", padx=(0, 6))
         ttk.Entry(out_row, textvariable=self.out_var).pack(side="left", fill="x", expand=True, padx=(0, 6))
         ttk.Button(out_row, text="Escolher...", style="Secondary.TButton", command=self.on_browse).pack(side="left", padx=(0, 6))
@@ -285,6 +319,40 @@ class AniwaveDownloaderApp:
     def _toggle_all_eps(self) -> None:
         self.ep_entry.configure(state="disabled" if self.all_eps_var.get() else "normal")
 
+    def _toggle_compress(self) -> None:
+        enabled = self.compress_enabled_var.get()
+        self.compress_scale.configure(state="normal" if enabled else "disabled")
+        self._update_compress_preview()
+
+    def _update_compress_preview(self) -> None:
+        pct = int(self.compress_pct_var.get())
+        self.compress_pct_label_var.set(f"{pct}%")
+        if not self.compress_enabled_var.get():
+            if self.est_size_mb:
+                self.compress_preview_var.set(
+                    f"Sem compactacao: tamanho estimado ~{self.est_size_mb:.0f} MB (100% da qualidade original)."
+                )
+            else:
+                self.compress_preview_var.set("Sem compactacao: mantem 100% da qualidade original.")
+            return
+
+        if pct <= 25:
+            q_note = "Qualidade excelente (perda quase imperceptivel, mantem resolucao)"
+        elif pct <= 45:
+            q_note = "Boa qualidade (otima relacao entre tamanho e nitidez)"
+        elif pct <= 65:
+            q_note = "Qualidade media (reducao visivel em cenas rapidas, pode ir a 720p/540p)"
+        else:
+            q_note = "Alta compactacao (perda notavel de nitidez, reduz para 540p/480p)"
+
+        if self.est_size_mb:
+            target_mb = self.est_size_mb * (1.0 - pct / 100.0)
+            size_note = f"~{self.est_size_mb:.0f} MB -> ~{target_mb:.0f} MB (-{pct}%)"
+        else:
+            ex_out = 500 * (1.0 - pct / 100.0)
+            size_note = f"Reduz -{pct}% (ex.: 500 MB -> ~{ex_out:.0f} MB)"
+        self.compress_preview_var.set(f"{size_note} | {q_note}")
+
     def _append_log(self, text: str) -> None:
         self.log_text.configure(state="normal")
         self.log_text.insert("end", text + "\n")
@@ -330,6 +398,8 @@ class AniwaveDownloaderApp:
                 elif kind == "analyzed":
                     info = payload  # type: ignore[assignment]
                     self.anime_info_var.set(info["summary"])
+                    self.est_size_mb = info.get("est_size_mb")
+                    self._update_compress_preview()
                     if info.get("default_ep") and not self.ep_var.get().strip():
                         self.ep_var.set(info["default_ep"])
                     if info.get("audios"):
@@ -343,7 +413,7 @@ class AniwaveDownloaderApp:
                 elif kind == "error":
                     self._set_busy(False)
                     self.status_var.set("Erro: " + str(payload))
-                    messagebox.showerror("Aniwave Downloader", str(payload))
+                    messagebox.showerror("Universal Video Downloader", str(payload))
                 elif kind == "cancelled":
                     self._set_busy(False)
                     self.status_var.set("Download cancelado.")
@@ -432,7 +502,7 @@ class AniwaveDownloaderApp:
         try:
             dl.check_dependencies()
             out_dir = Path(self.out_var.get().strip() or (Path.home() / "Downloads" / "Videos"))
-            max_mb = 100.0 if self.compact_100mb_var.get() else None
+            comp_pct = float(self.compress_pct_var.get()) if self.compress_enabled_var.get() else None
             raw_audio = self.audio_var.get().strip()
             audio_pref = None if raw_audio in ("", "padrao") else raw_audio
 
@@ -447,8 +517,9 @@ class AniwaveDownloaderApp:
                     embed_subs=self.embed_subs_var.get(),
                     fragments=4,
                     overwrite=self.overwrite_var.get(),
-                    max_size_mb=max_mb,
+                    max_size_mb=None,
                     ctx=ctx,
+                    compress_pct=comp_pct,
                 )
                 self.ui_queue.put(("done", f"Concluido! Salvo em {final_file}"))
                 return
@@ -481,7 +552,8 @@ class AniwaveDownloaderApp:
                 embed_subs=self.embed_subs_var.get(),
                 out=str(out_dir),
                 fragments=4,
-                max_size_mb=max_mb,
+                max_size_mb=None,
+                compress_pct=comp_pct,
                 overwrite=self.overwrite_var.get(),
                 list=False,
             )

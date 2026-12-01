@@ -13,7 +13,8 @@ Downloader desktop e CLI para Windows capaz de baixar vídeos de **qualquer site
 ## Recursos
 
 - Interface gráfica escura em Tkinter (`aniwaves_gui.py`) com botão **Colar**, **Analisar**, barra de progresso em tempo real e **Cancelar**.
-- Opção **Compactar para menos de 100 MB (melhor qualidade possível)**: codificação 2-pass com `libx264` (`-preset slow -tune animation`) + ajuste inteligente de resolução e áudio AAC.
+- Suporte testado em `aniwaves.tv`, `animesuge.or.at`, `animesonlinecc.to`, `anitube.biz`, `youtube.com` e +1.700 sites via `yt-dlp`.
+- **Compactação percentual (`10%` a `85%`) por barra de rolagem**: você escolhe exatamente quanto quer reduzir o arquivo e vê na hora a prévia de **tamanho estimado** e **impacto na qualidade/resolução** (codificação 2-pass `libx264 -preset slow -tune animation`).
 - Opção de baixar legendas `.vtt` separadas ou embutidas no `.mp4`.
 - Gerador de instalador profissional Windows com **Inno Setup 6** (`Criar-Instalador.bat`).
 
@@ -36,7 +37,10 @@ python aniwaves_gui.py
 # Qualquer site (YouTube, animesuge.or.at, animesonlinecc.to, etc.)
 python aniwaves_dl.py "https://animesonlinecc.to/episodio/tensei-goblin-dakedo-shitsumon-aru-episodio-9/"
 
-# Baixar compactando abaixo de 100 MB
+# Baixar reduzindo 40% do tamanho (mantendo máxima qualidade)
+python aniwaves_dl.py --compress-pct 40 "https://www.youtube.com/watch?v=..."
+
+# Ou definir um teto exato em MB (ex.: abaixo de 100 MB)
 python aniwaves_dl.py --max-size-mb 100 "https://www.youtube.com/watch?v=..."
 
 # aniwaves.tv com faixa de episódios e áudio específico

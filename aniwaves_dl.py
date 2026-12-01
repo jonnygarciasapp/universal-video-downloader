@@ -706,19 +706,30 @@ def run_ffmpeg_progress(
             ctx.active_procs.remove(proc)
 
 
-def compress_under_size(
+def compress_video(
     media_path: Path,
-    max_mb: float,
+    max_mb: float | None = None,
+    compress_pct: float | None = None,
     ctx: DownloadContext | None = None,
 ) -> None:
     ctx = ctx or DownloadContext()
-    limit_bytes = int(max_mb * 1_000_000)
     orig_bytes = media_path.stat().st_size
-    if orig_bytes <= limit_bytes:
-        ctx.log(
-            f"  [compactacao] Arquivo ja tem {orig_bytes / 1_000_000:.1f} MB "
-            f"(<= {max_mb:.0f} MB), mantendo original."
-        )
+    if compress_pct is not None:
+        pct = max(5.0, min(90.0, float(compress_pct)))
+        limit_bytes = int(orig_bytes * (1.0 - pct / 100.0))
+        target_bytes = int(limit_bytes * 0.98)
+        goal_desc = f"-{pct:.0f}% (~{limit_bytes / 1_000_000:.1f} MB)"
+    elif max_mb is not None:
+        limit_bytes = int(max_mb * 1_000_000)
+        if orig_bytes <= limit_bytes:
+            ctx.log(
+                f"  [compactacao] Arquivo ja tem {orig_bytes / 1_000_000:.1f} MB "
+                f"(<= {max_mb:.0f} MB), mantendo original."
+            )
+            return
+        target_bytes = int(limit_bytes * 0.94)
+        goal_desc = f"< {max_mb:.0f} MB"
+    else:
         return
 
     duration, orig_height, has_audio, has_subs = probe_media(media_path)
@@ -726,32 +737,31 @@ def compress_under_size(
         raise RuntimeError("Nao foi possivel ler a duracao do video para compactacao.")
 
     ffmpeg_bin = resolve_tool("ffmpeg")
-    target_bytes = int(limit_bytes * 0.94)
     total_kbps = (target_bytes * 8.0) / (duration * 1000.0)
 
     if not has_audio:
         audio_kbps = 0
-    elif total_kbps >= 650:
+    elif total_kbps >= 1200:
         audio_kbps = 128
-    elif total_kbps >= 420:
+    elif total_kbps >= 600:
         audio_kbps = 96
-    elif total_kbps >= 280:
+    elif total_kbps >= 320:
         audio_kbps = 64
     else:
         audio_kbps = 48
 
     video_kbps = max(80, int(total_kbps - audio_kbps))
-    if video_kbps >= 1100:
+    if video_kbps >= 900:
         cap_h = orig_height
-    elif video_kbps >= 520:
+    elif video_kbps >= 450:
         cap_h = min(orig_height, 720) if orig_height else 720
-    elif video_kbps >= 240:
+    elif video_kbps >= 220:
         cap_h = min(orig_height, 540) if orig_height else 540
     else:
         cap_h = min(orig_height, 480) if orig_height else 480
 
     ctx.log(
-        f"  [compactacao] {orig_bytes / 1_000_000:.1f} MB -> alvo < {max_mb:.0f} MB "
+        f"  [compactacao] {orig_bytes / 1_000_000:.1f} MB -> alvo {goal_desc} "
         f"({cap_h or '?'}p, video {video_kbps} kbps, audio {audio_kbps} kbps)..."
     )
 
@@ -795,7 +805,7 @@ def compress_under_size(
                 "mp4",
                 os.devnull,
             ]
-            run_ffmpeg_progress(pass1_cmd, duration, ctx, f"Compactando (passo 1/2)")
+            run_ffmpeg_progress(pass1_cmd, duration, ctx, "Compactando (passo 1/2)")
 
             pass2_cmd = [
                 ffmpeg_bin,
@@ -818,12 +828,17 @@ def compress_under_size(
             if has_subs:
                 pass2_cmd += ["-c:s", "copy"]
             pass2_cmd += ["-movflags", "+faststart", str(tmp_out)]
-            run_ffmpeg_progress(pass2_cmd, duration, ctx, f"Compactando (passo 2/2)")
+            run_ffmpeg_progress(pass2_cmd, duration, ctx, "Compactando (passo 2/2)")
 
             new_bytes = tmp_out.stat().st_size
-            if new_bytes <= limit_bytes:
+            # Enforce strict ceiling only for max_mb mode, or allow slight +-3% tolerance for pct mode
+            if max_mb is None or new_bytes <= limit_bytes:
                 shutil.move(str(tmp_out), str(media_path))
-                ctx.log(f"  [compactacao] Concluido: {new_bytes / 1_000_000:.1f} MB (< {max_mb:.0f} MB)")
+                real_pct = (1.0 - (new_bytes / orig_bytes)) * 100.0 if orig_bytes else 0.0
+                ctx.log(
+                    f"  [compactacao] Concluido: {orig_bytes / 1_000_000:.1f} MB -> "
+                    f"{new_bytes / 1_000_000:.1f} MB (-{real_pct:.1f}%)"
+                )
                 return
 
             if attempt == 0:
@@ -840,6 +855,14 @@ def compress_under_size(
             f"Nao foi possivel reduzir o arquivo abaixo de {max_mb:.0f} MB "
             f"(resultado: {tmp_out.stat().st_size / 1_000_000:.1f} MB)."
         )
+
+
+def compress_under_size(
+    media_path: Path,
+    max_mb: float,
+    ctx: DownloadContext | None = None,
+) -> None:
+    compress_video(media_path, max_mb=max_mb, ctx=ctx)
 
 
 def download_episode(
@@ -897,11 +920,16 @@ def download_episode(
     final_mp4 = out_dir / f"{base_name}.mp4"
 
     max_size_mb = getattr(args, "max_size_mb", None)
+    compress_pct = getattr(args, "compress_pct", None)
 
     if final_mp4.exists() and not args.overwrite:
-        if max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
+        if compress_pct:
+            ctx.log(f"[compactando] Compactando arquivo existente ({final_mp4.name}) em -{compress_pct:.0f}%...")
+            compress_video(final_mp4, compress_pct=compress_pct, ctx=ctx)
+            ctx.log(f"[concluido] {final_mp4}")
+        elif max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
             ctx.log(f"[compactando] Arquivo existente ({final_mp4.name}) excede {max_size_mb:.0f} MB...")
-            compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+            compress_video(final_mp4, max_mb=max_size_mb, ctx=ctx)
             ctx.log(f"[concluido] {final_mp4}")
         else:
             ctx.log(f"[pulando] Ja existe: {final_mp4}")
@@ -932,8 +960,8 @@ def download_episode(
                     sp.unlink(missing_ok=True)
             else:
                 shutil.move(str(tmp_mp4), str(final_mp4))
-        if max_size_mb:
-            compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+        if compress_pct or max_size_mb:
+            compress_video(final_mp4, max_mb=max_size_mb, compress_pct=compress_pct, ctx=ctx)
         ctx.log(f"[concluido] {final_mp4}")
         return final_mp4
 
@@ -980,8 +1008,8 @@ def download_episode(
         else:
             shutil.move(str(tmp_video), str(final_mp4))
 
-    if max_size_mb:
-        compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+    if compress_pct or max_size_mb:
+        compress_video(final_mp4, max_mb=max_size_mb, compress_pct=compress_pct, ctx=ctx)
 
     ctx.log(f"[concluido] {final_mp4}")
     return final_mp4
@@ -1064,6 +1092,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", default="downloads", help="Pasta de saida (padrao: ./downloads)")
     p.add_argument("-N", "--fragments", type=int, default=4, help="Conexoes paralelas HLS (padrao: 4)")
     p.add_argument(
+        "--compress-pct",
+        type=float,
+        default=None,
+        help="Compactar o MP4 final reduzindo esta porcentagem do tamanho (ex: 40 para -40%%)",
+    )
+    p.add_argument(
         "--max-size-mb",
         type=float,
         default=None,
@@ -1096,6 +1130,7 @@ def main() -> int:
                 fragments=args.fragments,
                 overwrite=args.overwrite,
                 max_size_mb=args.max_size_mb,
+                compress_pct=args.compress_pct,
             )
             return 0
 

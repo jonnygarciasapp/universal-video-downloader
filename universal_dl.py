@@ -102,40 +102,45 @@ def _header_get(headers: dict[str, str], name: str) -> str:
     return ""
 
 
+SEGMENT_RE = re.compile(r"(?:^|/)(?:seg|segment|frag|chunk|part)[-_]?\d+|\.(?:ts|m4s|aac)(?:\?|$)", re.I)
+
+
 def _score_stream(url: str, content_type: str, content_length: int, quality: str = "best") -> int:
     ul = url.lower()
+    path = urllib.parse.urlparse(ul).path
     ctl = content_type.lower()
     if any(h in ul for h in IGNORE_URL_HINTS):
         return -100
     if ul.startswith(("blob:", "data:")):
         return -100
+    if "video/mp2t" in ctl or SEGMENT_RE.search(path):
+        return -100
 
     score = 0
-    if ".m3u8" in ul or "mpegurl" in ctl:
-        score += 100
-        if "master" in ul or "playlist" in ul:
-            score += 50
+    if path.endswith(".m3u8") or ".m3u8" in ul or "mpegurl" in ctl:
+        score += 120
+        if any(k in path for k in ("master", "playlist", "index")):
+            score += 30
         if "audio" in ul and "video" not in ul:
             score -= 30
-    elif ".mpd" in ul or "dash+xml" in ctl:
-        score += 90
+    elif path.endswith(".mpd") or ".mpd" in ul or "dash+xml" in ctl:
+        score += 110
     elif "videoplayback" in ul:
-        if "itag=" not in ul:
-            return -50
-        if "mime=audio" in ul:
+        if "itag=" not in ul or "mime=audio" in ul:
             return -50
         itag_m = re.search(r"[?&]itag=(\d+)", ul)
         itag = int(itag_m.group(1)) if itag_m else 0
-        # Google/Blogger video itags: 37=1080p, 22=720p, 18=360p (all progressive MP4 w/ audio)
         q = quality.lower().strip()
         prefer_low = q in ("360", "480")
         if itag in (37, 22):
-            score += 75 if prefer_low else 120
+            score += 75 if prefer_low else 125
         elif itag == 18:
             score += 110 if prefer_low else 85
         else:
             score += 70
-    elif ".mp4" in ul or "video/mp4" in ctl or "video/webm" in ctl or ".webm" in ul or "video/" in ctl:
+    elif path.endswith((".mp4", ".webm", ".mkv", ".mov")) or any(
+        k in ctl for k in ("video/mp4", "video/webm", "video/x-matroska", "video/quicktime")
+    ):
         score += 75
         if content_length and content_length < 300_000:
             score -= 80
@@ -157,7 +162,7 @@ def _unescape_html_urls(raw_html: str) -> str:
 
 def sniff_page_streams(
     page_url: str,
-    timeout_sec: float = 15.0,
+    timeout_sec: float = 18.0,
     quality: str = "best",
     ctx: core.DownloadContext | None = None,
 ) -> SniffResult:
@@ -238,7 +243,7 @@ def sniff_page_streams(
         start = time.time()
         deadline = start + timeout_sec
         clicked_play = False
-        scanned_dom = False
+        last_dom_scan = 0.0
         title_cmd_id = -1
         cookies_cmd_id = -1
         got_master_at: float | None = None
@@ -247,23 +252,35 @@ def sniff_page_streams(
             ctx.check_cancelled()
             elapsed = time.time() - start
 
-            if not clicked_play and elapsed >= 3.5 and not any(s.score >= 100 for s in req_map.values()):
+            if not clicked_play and elapsed >= 3.0 and not any(s.score >= 100 for s in req_map.values()):
                 clicked_play = True
                 rect_js = """(() => {
                     const els = Array.from(document.querySelectorAll(
-                        'iframe, video, #player, .play-btn, .play-box-iframe, .jw-display-icon-container, ' +
-                        '.plyr__control--overlaid, .vjs-big-play-button, button[aria-label*=Play]'
+                        '#player a[href], .player a[href], iframe, video, #player, .play-btn, .play-box-iframe, ' +
+                        '.jw-display-icon-container, .plyr__control--overlaid, .vjs-big-play-button, button[aria-label*=Play]'
                     ));
-                    return JSON.stringify(els.map(e => {
+                    const out = [];
+                    for (const e of els) {
+                        const r0 = e.getBoundingClientRect();
+                        if (r0.width <= 40 && r0.height <= 40) continue;
+                        try { e.scrollIntoView({block: 'center', behavior: 'instant'}); } catch (_) {}
                         const r = e.getBoundingClientRect();
-                        return {x: r.left + r.width/2, y: r.top + r.height/2, w: r.width, h: r.height};
-                    }));
+                        out.push({
+                            tag: e.tagName,
+                            href: e.tagName === 'A' ? (e.href || '') : '',
+                            x: r.left + r.width / 2,
+                            y: r.top + r.height / 2,
+                            w: r.width,
+                            h: r.height
+                        });
+                    }
+                    return JSON.stringify(out);
                 })()"""
                 cid = send("Runtime.evaluate", {"expression": rect_js})
                 pending_cmds[cid] = ("rects", None)
 
-            if not scanned_dom and elapsed >= 4.5:
-                scanned_dom = True
+            if elapsed >= 3.2 and (elapsed - last_dom_scan) >= 2.5:
+                last_dom_scan = elapsed
                 dom_js = """(() => {
                     const vids = Array.from(document.querySelectorAll('video, source'))
                         .map(v => v.currentSrc || v.src || '')
@@ -292,7 +309,7 @@ def sniff_page_streams(
             best_score = max((s.score for s in req_map.values()), default=0)
             if best_score >= 115 and got_master_at is None:
                 got_master_at = time.time()
-            if got_master_at is not None and (time.time() - got_master_at) >= 2.2 and scanned_dom:
+            if got_master_at is not None and (time.time() - got_master_at) >= 2.2 and last_dom_scan > 0:
                 break
 
             try:
@@ -325,11 +342,17 @@ def sniff_page_streams(
                 val = (ev.get("result") or {}).get("result", {}).get("value")
                 if kind == "rects" and isinstance(val, str):
                     try:
-                        for item in json.loads(val):
-                            if item["w"] > 80 and item["h"] > 80 and item["x"] > 0 and item["y"] > 0:
-                                x, y = item["x"], item["y"]
-                                send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
-                                send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
+                        items = json.loads(val)
+                        # If there is a protector link inside #player (e.g. anitube.biz), navigate/click it directly first
+                        nav_href = next((it.get("href") for it in items if it.get("href")), "")
+                        if nav_href and nav_href != page_url and not any(h in nav_href.lower() for h in IGNORE_URL_HINTS):
+                            send("Page.navigate", {"url": nav_href})
+                        else:
+                            for item in items:
+                                if item["w"] > 80 and item["h"] > 80 and item["x"] > 0 and item["y"] > 0:
+                                    x, y = item["x"], item["y"]
+                                    send("Input.dispatchMouseEvent", {"type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1})
+                                    send("Input.dispatchMouseEvent", {"type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1})
                     except Exception:
                         pass
                 elif kind == "dom" and isinstance(val, str):
@@ -407,7 +430,7 @@ def sniff_page_streams(
                     subs_map.setdefault(u, req_map[u].headers if u in req_map else {"Referer": page_url})
                     continue
 
-                if any(k in ctl for k in ("mpegurl", "dash+xml", "video/mp4", "video/webm", "video/")) or any(
+                if any(k in ctl for k in ("mpegurl", "dash+xml", "video/mp4", "video/webm", "video/x-matroska")) or any(
                     ext in ul for ext in STREAM_EXTS
                 ):
                     sc = _score_stream(u, ct, cl, quality)
@@ -420,6 +443,8 @@ def sniff_page_streams(
                             content_length=cl,
                             score=sc,
                         )
+                    elif u in req_map and sc <= 0:
+                        del req_map[u]
 
         # Grab cookies for captured streams
         try:
@@ -545,6 +570,7 @@ def download_via_yt_dlp_native(
     max_size_mb: float | None,
     ctx: core.DownloadContext,
     title_hint: str | None = None,
+    compress_pct: float | None = None,
 ) -> Path:
     yt_dlp_bin = core.resolve_tool("yt-dlp")
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -554,9 +580,13 @@ def download_via_yt_dlp_native(
     final_mp4 = out_dir / f"{title}.mp4"
 
     if final_mp4.exists() and not overwrite:
-        if max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
+        if compress_pct:
+            ctx.log(f"[compactando] Compactando arquivo existente ({final_mp4.name}) em -{compress_pct:.0f}%...")
+            core.compress_video(final_mp4, compress_pct=compress_pct, ctx=ctx)
+            ctx.log(f"[concluido] {final_mp4}")
+        elif max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
             ctx.log(f"[compactando] Arquivo existente ({final_mp4.name}) excede {max_size_mb:.0f} MB...")
-            core.compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+            core.compress_video(final_mp4, max_mb=max_size_mb, ctx=ctx)
             ctx.log(f"[concluido] {final_mp4}")
         else:
             ctx.log(f"[pulando] Ja existe: {final_mp4}")
@@ -635,8 +665,8 @@ def download_via_yt_dlp_native(
         if media:
             final_mp4 = media
 
-    if max_size_mb and final_mp4.exists():
-        core.compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+    if (compress_pct or max_size_mb) and final_mp4.exists():
+        core.compress_video(final_mp4, max_mb=max_size_mb, compress_pct=compress_pct, ctx=ctx)
 
     ctx.log(f"[concluido] {final_mp4}")
     return final_mp4
@@ -760,11 +790,12 @@ def download_via_sniffer(
     overwrite: bool,
     max_size_mb: float | None,
     ctx: core.DownloadContext,
+    compress_pct: float | None = None,
 ) -> Path:
     ctx.log("[navegador] Abrindo pagina para capturar stream de video...")
     if ctx.on_progress:
         ctx.on_progress(None, "Capturando stream no navegador...")
-    sniff = sniff_page_streams(page_url, timeout_sec=16.0, quality=quality, ctx=ctx)
+    sniff = sniff_page_streams(page_url, timeout_sec=18.0, quality=quality, ctx=ctx)
     if not sniff.streams:
         for iu in sniff.iframe_urls:
             if "blogger.com" in iu.lower():
@@ -783,85 +814,104 @@ def download_via_sniffer(
                     max_size_mb=max_size_mb,
                     ctx=ctx,
                     title_hint=sniff.title,
+                    compress_pct=compress_pct,
                 )
         raise RuntimeError(
             "Nenhum stream de video encontrado nesta pagina. "
             "Se voce colou a pagina inicial ou lista de episodios, cole o link direto da pagina do video/episodio."
         )
 
-    best = sniff.streams[0]
-    ref = _header_get(best.headers, "Referer") or page_url
-    cookie_hdr = _cookies_for_url(best.url, sniff.cookies)
     title = core.sanitize_filename(sniff.title)
     out_dir.mkdir(parents=True, exist_ok=True)
     final_mp4 = out_dir / f"{title}.mp4"
 
-    ctx.log(f"[capturado] {sniff.title} -> {best.url[:90]}...")
     if final_mp4.exists() and not overwrite:
-        if max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
+        if compress_pct:
+            ctx.log(f"[compactando] Compactando arquivo existente ({final_mp4.name}) em -{compress_pct:.0f}%...")
+            core.compress_video(final_mp4, compress_pct=compress_pct, ctx=ctx)
+            ctx.log(f"[concluido] {final_mp4}")
+        elif max_size_mb and final_mp4.stat().st_size > int(max_size_mb * 1_000_000):
             ctx.log(f"[compactando] Arquivo existente ({final_mp4.name}) excede {max_size_mb:.0f} MB...")
-            core.compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+            core.compress_video(final_mp4, max_mb=max_size_mb, ctx=ctx)
             ctx.log(f"[concluido] {final_mp4}")
         else:
             ctx.log(f"[pulando] Ja existe: {final_mp4}")
         return final_mp4
 
-    is_m3u8 = ".m3u8" in best.url.lower() or "mpegurl" in best.content_type.lower()
-    if is_m3u8:
-        variants, audios, hls_subs = core.parse_master_m3u8(best.url, referer=ref)
-        video_url = best.url
-        if variants:
-            variant = core.pick_video_variant(variants, quality)
-            video_url = variant.url
-            ctx.log(f"  [video] {variant.name} ({variant.height}p)")
-        audio = core.pick_audio_track(audios, audio_pref) if audios else None
-        if audio:
-            ctx.log(f"  [audio] {audio.name} ({audio.language})")
+    last_err: Exception | None = None
+    downloaded = False
+    for idx, best in enumerate(sniff.streams, start=1):
+        ctx.check_cancelled()
+        ref = _header_get(best.headers, "Referer") or page_url
+        cookie_hdr = _cookies_for_url(best.url, sniff.cookies)
+        ctx.log(f"[capturado {idx}/{len(sniff.streams)}] {sniff.title} -> {best.url[:90]}...")
+        is_m3u8 = ".m3u8" in best.url.lower() or "mpegurl" in best.content_type.lower()
+        try:
+            if is_m3u8:
+                variants, audios, hls_subs = core.parse_master_m3u8(best.url, referer=ref)
+                video_url = best.url
+                if variants:
+                    variant = core.pick_video_variant(variants, quality)
+                    video_url = variant.url
+                    ctx.log(f"  [video] {variant.name} ({variant.height}p)")
+                audio = core.pick_audio_track(audios, audio_pref) if audios else None
+                if audio:
+                    ctx.log(f"  [audio] {audio.name} ({audio.language})")
 
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp = Path(tmpdir)
-            tmp_video = tmp / "video.mp4"
-            _run_yt_dlp_with_headers(
-                video_url, tmp_video, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Video"
-            )
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp = Path(tmpdir)
+                    tmp_video = tmp / "video.mp4"
+                    _run_yt_dlp_with_headers(
+                        video_url, tmp_video, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Video"
+                    )
 
-            tmp_audio: Path | None = None
-            if audio:
-                tmp_audio = tmp / "audio.m4a"
-                _run_yt_dlp_with_headers(
-                    audio.url, tmp_audio, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Audio"
-                )
+                    tmp_audio: Path | None = None
+                    if audio:
+                        tmp_audio = tmp / "audio.m4a"
+                        _run_yt_dlp_with_headers(
+                            audio.url, tmp_audio, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Audio"
+                        )
 
-            sub_files = _download_captured_subtitles(sniff.subtitles, sub_spec, out_dir / title, embed_subs, ctx)
-            if not sub_files and hls_subs:
-                sub_files = core.download_subtitles([], hls_subs, sub_spec, out_dir / title, embed_subs, ctx=ctx)
+                    sub_files = _download_captured_subtitles(sniff.subtitles, sub_spec, out_dir / title, embed_subs, ctx)
+                    if not sub_files and hls_subs:
+                        sub_files = core.download_subtitles([], hls_subs, sub_spec, out_dir / title, embed_subs, ctx=ctx)
 
-            if tmp_audio or (embed_subs and sub_files):
-                ctx.log("  [ffmpeg] combinando video/audio...")
-                if ctx.on_progress:
-                    ctx.on_progress(None, "Combinando video e audio...")
-                core.mux_media(tmp_video, tmp_audio, sub_files, final_mp4, embed_subs=embed_subs)
-                if embed_subs:
-                    for _, sp in sub_files:
-                        sp.unlink(missing_ok=True)
+                    if tmp_audio or (embed_subs and sub_files):
+                        ctx.log("  [ffmpeg] combinando video/audio...")
+                        if ctx.on_progress:
+                            ctx.on_progress(None, "Combinando video e audio...")
+                        core.mux_media(tmp_video, tmp_audio, sub_files, final_mp4, embed_subs=embed_subs)
+                        if embed_subs:
+                            for _, sp in sub_files:
+                                sp.unlink(missing_ok=True)
+                    else:
+                        shutil.move(str(tmp_video), str(final_mp4))
             else:
-                shutil.move(str(tmp_video), str(final_mp4))
-    else:
-        with tempfile.TemporaryDirectory() as tmpdir:
-            tmp_video = Path(tmpdir) / "video.mp4"
-            _run_yt_dlp_with_headers(
-                best.url, tmp_video, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Video"
-            )
-            sub_files = _download_captured_subtitles(sniff.subtitles, sub_spec, out_dir / title, embed_subs, ctx)
-            if embed_subs and sub_files:
-                core.mux_media(tmp_video, None, sub_files, final_mp4, embed_subs=True)
-                for _, sp in sub_files:
-                    sp.unlink(missing_ok=True)
-            else:
-                shutil.move(str(tmp_video), str(final_mp4))
+                with tempfile.TemporaryDirectory() as tmpdir:
+                    tmp_video = Path(tmpdir) / "video.mp4"
+                    _run_yt_dlp_with_headers(
+                        best.url, tmp_video, ref, sniff.user_agent, cookie_hdr, fragments, ctx, "Video"
+                    )
+                    sub_files = _download_captured_subtitles(sniff.subtitles, sub_spec, out_dir / title, embed_subs, ctx)
+                    if embed_subs and sub_files:
+                        core.mux_media(tmp_video, None, sub_files, final_mp4, embed_subs=True)
+                        for _, sp in sub_files:
+                            sp.unlink(missing_ok=True)
+                    else:
+                        shutil.move(str(tmp_video), str(final_mp4))
+            downloaded = True
+            break
+        except InterruptedError:
+            raise
+        except Exception as exc:
+            last_err = exc
+            ctx.log(f"  [aviso] Stream {idx} falhou ({exc}); tentando proximo...")
 
-    if max_size_mb and final_mp4.exists():
-        core.compress_under_size(final_mp4, max_size_mb, ctx=ctx)
+    if not downloaded:
+        raise RuntimeError(f"Todos os streams capturados falharam. Ultimo erro: {last_err}")
+
+    if (compress_pct or max_size_mb) and final_mp4.exists():
+        core.compress_video(final_mp4, max_mb=max_size_mb, compress_pct=compress_pct, ctx=ctx)
 
     ctx.log(f"[concluido] {final_mp4}")
     return final_mp4
@@ -911,23 +961,37 @@ def analyze_any_url(url: str, ctx: core.DownloadContext | None = None) -> dict[s
     if info:
         title = info.get("title") or "Video"
         ext_name = info.get("extractor_key") or info.get("extractor") or "yt-dlp"
-        heights = sorted({int(f["height"]) for f in (info.get("formats") or []) if f.get("height")})
+        fmts = info.get("formats") or []
+        heights = sorted({int(f["height"]) for f in fmts if f.get("height")})
         q_str = ", ".join(f"{h}p" for h in heights[-5:]) if heights else "padrao"
+        est_bytes = 0
+        for f in fmts:
+            fs = f.get("filesize") or f.get("filesize_approx") or 0
+            if fs > est_bytes:
+                est_bytes = int(fs)
+        if not est_bytes and info.get("duration"):
+            max_tbr = max((float(f.get("tbr") or 0) for f in fmts), default=0.0)
+            if max_tbr > 0:
+                est_bytes = int(max_tbr * 1000 / 8 * float(info["duration"]))
+        est_mb = round(est_bytes / 1_000_000, 1) if est_bytes > 0 else None
         ctx.log(f"[analise] {title} ({ext_name}) | Qualidades: {q_str}")
         return {
             "mode": "yt-dlp",
             "summary": f"{title} — Suportado via {ext_name} ({q_str})",
             "default_ep": "",
             "audios": ["padrao"],
+            "est_size_mb": est_mb,
         }
 
     ctx.log("[analise] Site nao suportado diretamente pelo yt-dlp; testando captura via navegador...")
-    sniff = sniff_page_streams(url, timeout_sec=15.0, ctx=ctx)
+    sniff = sniff_page_streams(url, timeout_sec=18.0, ctx=ctx)
     if not sniff.streams:
         raise RuntimeError(
             "Nenhum stream de video encontrado nesta pagina. "
             "Se voce colou a pagina inicial ou lista de episodios, cole o link direto da pagina do video/episodio."
         )
+    best = sniff.streams[0]
+    est_mb = round(best.content_length / 1_000_000, 1) if best.content_length > 0 else None
     ctx.log(
         f"[analise] {sniff.title} | {len(sniff.streams)} stream(s) capturado(s) | "
         f"{len(sniff.subtitles)} legenda(s)"
@@ -937,6 +1001,7 @@ def analyze_any_url(url: str, ctx: core.DownloadContext | None = None) -> dict[s
         "summary": f"{sniff.title} — Capturado via navegador ({len(sniff.streams)} stream, {len(sniff.subtitles)} legendas)",
         "default_ep": "",
         "audios": ["padrao"],
+        "est_size_mb": est_mb,
     }
 
 
@@ -951,6 +1016,7 @@ def download_any_url(
     overwrite: bool = False,
     max_size_mb: float | None = None,
     ctx: core.DownloadContext | None = None,
+    compress_pct: float | None = None,
 ) -> Path:
     ctx = ctx or core.DownloadContext()
     ctx.log(f"[info] Verificando {url} ...")
@@ -972,6 +1038,7 @@ def download_any_url(
             max_size_mb=max_size_mb,
             ctx=ctx,
             title_hint=info.get("title"),
+            compress_pct=compress_pct,
         )
 
     ctx.log("[motor] yt-dlp nao extraiu diretamente; usando captura universal de navegador...")
@@ -986,4 +1053,5 @@ def download_any_url(
         overwrite=overwrite,
         max_size_mb=max_size_mb,
         ctx=ctx,
+        compress_pct=compress_pct,
     )

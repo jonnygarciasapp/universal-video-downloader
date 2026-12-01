@@ -1,7 +1,7 @@
 ; Script de Instalacao - Universal Video Downloader (Inno Setup 6)
 
 #define MyAppName "Universal Video Downloader"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "Video Downloader"
 #define MyAppExeName "VideoDownloader.exe"
 
@@ -25,7 +25,7 @@ WizardStyle=modern
 PrivilegesRequired=lowest
 UninstallDisplayIcon={app}\{#MyAppExeName}
 SetupIconFile=app.ico
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=1.1.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription=Instalador do Universal Video Downloader
 VersionInfoCopyright=Copyright (C) 2026
