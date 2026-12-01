@@ -2,6 +2,8 @@
 
 Downloader desktop e CLI para Windows capaz de baixar vídeos de **qualquer site**, com interface gráfica simples (basta colar o link e baixar) e opção de **compactar para menos de 100 MB** mantendo a melhor qualidade possível.
 
+> **Download pronto (Windows):** Baixe o instalador `Instalador-VideoDownloader.exe` na aba [Releases](https://github.com/jonnygarciasapp/universal-video-downloader/releases).
+
 ## Como funciona (3 camadas)
 
 1. **Motor nativo para `aniwaves.tv`**: lista episódios, baixa em lote (`1-5`, `Baixar todos`), seleciona faixa de áudio (`Japanese`, `Brazil`, `English`, etc.) e legendas `.vtt`.
